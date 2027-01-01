@@ -29,7 +29,7 @@ A hands-on lab about securing AWS infrastructure **as code**. I write deliberate
 |:-:|---|---|---|
 | **A** | **Secure Terraform infrastructure** | Reusable modules for S3, KMS, IAM, VPC and security groups | 🟡 S3 example: insecure and hardened |
 | **B** | **IAM Security Auditor** | Python tool that scores risky IAM policies and exports JSON and HTML reports | ⚪ Planned |
-| **C** | **DevSecOps pipeline** | GitHub Actions checks on every pull request | 🟢 Running and required, TFLint to add |
+| **C** | **DevSecOps pipeline** | GitHub Actions checks on every pull request | 🟢 Running and required |
 
 <details>
 <summary><b>Detailed roadmap</b></summary>
@@ -37,8 +37,7 @@ A hands-on lab about securing AWS infrastructure **as code**. I write deliberate
 - [x] Pinned toolchain and provider lock file
 - [x] Insecure S3 example, scanned with Checkov
 - [x] Hardened version of the S3 example, with a before/after comparison
-- [x] CI pipeline with required checks: format, validate, Checkov
-- [ ] TFLint in the pipeline
+- [x] CI pipeline with required checks: format, validate, TFLint, Checkov
 - [ ] S3, KMS and IAM modules with `terraform test`
 - [ ] IAM Security Auditor with unit tests
 - [ ] VPC, security groups, state and workspaces
@@ -173,11 +172,12 @@ Accepted findings are suppressed in the code with a written reason. Open finding
 
 ## Security pipeline
 
-[`terraform-security.yml`](.github/workflows/terraform-security.yml) runs on every pull request. All three checks are **required** to merge into `main`, with no bypass, even for the repository owner.
+[`terraform-security.yml`](.github/workflows/terraform-security.yml) runs on every pull request. All four checks are **required** to merge into `main`, with no bypass, even for the repository owner.
 
 | Check | What it verifies |
 |---|---|
 | **Terraform (insecure)** and **Terraform (secure)** | Formatting, locked provider, valid configuration |
+| **TFLint** | No unused code, missing types or values that AWS would reject |
 | **Checkov** | No new finding in the hardened example, and the insecure example is still detected |
 
 The workflow has read-only access to the code. Its GitHub Actions are pinned to a commit, because a tag can be moved.
@@ -229,6 +229,7 @@ This lab supports my preparation for two exams. Only topics already covered are 
 .
 ├── .github/workflows/              # Security pipeline
 ├── .terraform-version              # Terraform version, read by tfenv
+├── .tflint.hcl                     # TFLint rules
 ├── docs/assets/                    # Diagrams and banner
 └── terraform/examples/
     ├── insecure/                   # Deliberately vulnerable S3 bucket

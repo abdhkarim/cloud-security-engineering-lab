@@ -3,6 +3,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/abdhkarim/cloud-security-engineering-lab/actions/workflows/terraform-security.yml"><img alt="Terraform security pipeline status" src="https://github.com/abdhkarim/cloud-security-engineering-lab/actions/workflows/terraform-security.yml/badge.svg?branch=main"></a>
   <img alt="Terraform 1.12" src="https://img.shields.io/badge/Terraform-1.12-7B42BC?logo=terraform&logoColor=white">
   <img alt="AWS provider 6.x" src="https://img.shields.io/badge/AWS_provider-6.x-FF9900">
   <img alt="Scanned with Checkov" src="https://img.shields.io/badge/scanned_with-Checkov-4051B5">
@@ -13,14 +14,14 @@
 A hands-on lab about securing AWS infrastructure **as code**. I write deliberately vulnerable Terraform, detect the flaws with static analysis, then fix them and document why each control matters.
 
 > [!IMPORTANT]
-> **This code has never been deployed to a real AWS account.** It uses fake credentials and runs entirely on a laptop. Results come from static analysis and `terraform plan`, not from live infrastructure.
+> **This code has never been deployed to a real AWS account.** It uses fake credentials and runs only on a laptop and in GitHub Actions. Results come from static analysis and `terraform plan`, not from live infrastructure.
 
 > [!WARNING]
 > Everything in `terraform/examples/insecure/` is **vulnerable on purpose**. Do not reuse it.
 
 ## Contents
 
-[Project status](#project-status) · [Architecture](#architecture) · [Quick start](#quick-start) · [Case study](#case-study-the-leaky-s3-bucket) · [Before and after](#before-and-after) · [What the results prove](#what-the-results-prove) · [Design decisions](#design-decisions) · [Certification mapping](#certification-mapping) · [Structure](#repository-structure)
+[Project status](#project-status) · [Architecture](#architecture) · [Quick start](#quick-start) · [Case study](#case-study-the-leaky-s3-bucket) · [Before and after](#before-and-after) · [Security pipeline](#security-pipeline) · [What the results prove](#what-the-results-prove) · [Design decisions](#design-decisions) · [Certification mapping](#certification-mapping) · [Structure](#repository-structure)
 
 ## Project status
 
@@ -28,7 +29,7 @@ A hands-on lab about securing AWS infrastructure **as code**. I write deliberate
 |:-:|---|---|---|
 | **A** | **Secure Terraform infrastructure** | Reusable modules for S3, KMS, IAM, VPC and security groups | 🟡 S3 example: insecure and hardened |
 | **B** | **IAM Security Auditor** | Python tool that scores risky IAM policies and exports JSON and HTML reports | ⚪ Planned |
-| **C** | **DevSecOps pipeline** | GitHub Actions checks on every pull request | ⚪ Planned |
+| **C** | **DevSecOps pipeline** | GitHub Actions checks on every pull request | 🟢 Running and required, TFLint to add |
 
 <details>
 <summary><b>Detailed roadmap</b></summary>
@@ -36,7 +37,8 @@ A hands-on lab about securing AWS infrastructure **as code**. I write deliberate
 - [x] Pinned toolchain and provider lock file
 - [x] Insecure S3 example, scanned with Checkov
 - [x] Hardened version of the S3 example, with a before/after comparison
-- [ ] Minimal CI pipeline: format, validate, TFLint, Checkov
+- [x] CI pipeline with required checks: format, validate, Checkov
+- [ ] TFLint in the pipeline
 - [ ] S3, KMS and IAM modules with `terraform test`
 - [ ] IAM Security Auditor with unit tests
 - [ ] VPC, security groups, state and workspaces
@@ -50,13 +52,14 @@ A hands-on lab about securing AWS infrastructure **as code**. I write deliberate
 ### How the lab works
 
 <p align="center">
-  <img src="docs/assets/workflow.svg" alt="Workflow: write Terraform, validate and plan it, scan it with Checkov, then fix or document each finding. GitHub Actions and the IAM auditor are planned." width="100%">
+  <img src="docs/assets/workflow.svg" alt="Workflow. On a laptop: write Terraform, validate and plan it, scan it with Checkov, then fix or document each finding. On every pull request: GitHub Actions repeats the checks, and a failed check blocks the merge. The IAM auditor is planned." width="100%">
 </p>
 
 1. **Write** Terraform code, vulnerable on purpose.
 2. **Validate and plan** it with fake credentials: nothing reaches AWS.
 3. **Scan** it with Checkov to find security problems.
 4. **Fix** each finding, or accept it with a written reason.
+5. **Open a pull request**: GitHub repeats the checks and blocks the merge if one fails.
 
 ### Target design
 
@@ -100,7 +103,7 @@ Plan: 2 to add, 0 to change, 0 to destroy.
 Passed checks: 5, Failed checks: 11, Skipped checks: 0
 ```
 
-Checkov exits with an error code here. That is the point: the same behaviour will block a pull request in the pipeline. Counts may change slightly with newer Checkov releases (tested with 3.4.20).
+Checkov exits with an error code here. That is the point: the same behaviour blocks a pull request in the pipeline. Counts may change slightly with newer Checkov releases (tested with 3.4.20).
 
 ## Case study: the leaky S3 bucket
 
@@ -168,6 +171,28 @@ A scanner finding is a starting point, not a verdict. S3 already encrypts new ob
 
 Accepted findings are suppressed in the code with a written reason. Open findings keep failing on purpose, so they stay visible.
 
+## Security pipeline
+
+[`terraform-security.yml`](.github/workflows/terraform-security.yml) runs on every pull request. All three checks are **required** to merge into `main`, with no bypass, even for the repository owner.
+
+| Check | What it verifies |
+|---|---|
+| **Terraform (insecure)** and **Terraform (secure)** | Formatting, locked provider, valid configuration |
+| **Checkov** | No new finding in the hardened example, and the insecure example is still detected |
+
+The workflow has read-only access to the code. Its GitHub Actions are pinned to a commit, because a tag can be moved.
+
+### Lesson learned: detecting is not blocking
+
+| Step | What happened | Evidence |
+|:-:|---|---|
+| **1** | I reintroduced a public access flaw to test the pipeline. Terraform accepted it, Checkov failed | [PR #10](https://github.com/abdhkarim/cloud-security-engineering-lab/pull/10) |
+| **2** | I could still merge it, because the checks were not required yet. The flaw reached `main` | [PR #10](https://github.com/abdhkarim/cloud-security-engineering-lab/pull/10) |
+| **3** | I reverted it through a new pull request, with all checks passing | [PR #11](https://github.com/abdhkarim/cloud-security-engineering-lab/pull/11) |
+| **4** | I made the checks required, then tried the same flaw again. **GitHub refused the merge** | [PR #12](https://github.com/abdhkarim/cloud-security-engineering-lab/pull/12) |
+
+Nothing was deployed at any point. The takeaway: an alert that can be ignored is not a control.
+
 ## What the results prove
 
 | Method | Shows | Does not show |
@@ -202,6 +227,7 @@ This lab supports my preparation for two exams. Only topics already covered are 
 
 ```text
 .
+├── .github/workflows/              # Security pipeline
 ├── .terraform-version              # Terraform version, read by tfenv
 ├── docs/assets/                    # Diagrams and banner
 └── terraform/examples/

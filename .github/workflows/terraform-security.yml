@@ -1,0 +1,66 @@
+name: Terraform security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Least privilege: the workflow can read the code, nothing else
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    name: Terraform (${{ matrix.example }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        example: [insecure, secure]
+    defaults:
+      run:
+        working-directory: terraform/examples/${{ matrix.example }}
+    steps:
+      # Actions are pinned to a commit: a tag can be moved, a commit cannot
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.12.2
+
+      - name: Check formatting
+        run: terraform fmt -check -diff
+
+      - name: Initialise with the locked provider
+        run: terraform init -input=false -lockfile=readonly
+
+      - name: Validate
+        run: terraform validate
+
+  checkov:
+    name: Checkov
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Checkov
+        run: pipx install checkov==3.4.20
+
+      # Known open findings are reported but do not block. Anything new does.
+      - name: Scan the hardened example
+        run: >
+          checkov -d terraform/examples/secure --compact --quiet
+          --soft-fail-on CKV_AWS_18,CKV_AWS_145
+
+      # Tests the scanner itself: it must still catch the four public access flaws
+      - name: Confirm the insecure example is detected
+        run: |
+          failed=$(checkov -d terraform/examples/insecure \
+            --check CKV_AWS_53,CKV_AWS_54,CKV_AWS_55,CKV_AWS_56 \
+            --soft-fail -o json | jq '.summary.failed')
+          echo "Public access flaws detected: $failed of 4"
+          test "$failed" -eq 4

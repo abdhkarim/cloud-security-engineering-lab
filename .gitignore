@@ -18,3 +18,7 @@ __pycache__/
 # The lock file .terraform.lock.hcl is NOT ignored on purpose: commit it so
 # everyone uses the same provider versions.
 .terraform/
+
+# Terraform plan files: binary, may contain sensitive values
+*.tfplan
+tfplan

@@ -20,13 +20,13 @@ A hands-on lab about securing AWS infrastructure **as code**. I write deliberate
 
 ## Contents
 
-[Project status](#project-status) · [Architecture](#architecture) · [Quick start](#quick-start) · [Case study](#case-study-the-leaky-s3-bucket) · [What the results prove](#what-the-results-prove) · [Design decisions](#design-decisions) · [Certification mapping](#certification-mapping) · [Structure](#repository-structure)
+[Project status](#project-status) · [Architecture](#architecture) · [Quick start](#quick-start) · [Case study](#case-study-the-leaky-s3-bucket) · [Before and after](#before-and-after) · [What the results prove](#what-the-results-prove) · [Design decisions](#design-decisions) · [Certification mapping](#certification-mapping) · [Structure](#repository-structure)
 
 ## Project status
 
 | | Component | Goal | Status |
 |:-:|---|---|---|
-| **A** | **Secure Terraform infrastructure** | Reusable modules for S3, KMS, IAM, VPC and security groups | 🟡 First insecure example done |
+| **A** | **Secure Terraform infrastructure** | Reusable modules for S3, KMS, IAM, VPC and security groups | 🟡 S3 example: insecure and hardened |
 | **B** | **IAM Security Auditor** | Python tool that scores risky IAM policies and exports JSON and HTML reports | ⚪ Planned |
 | **C** | **DevSecOps pipeline** | GitHub Actions checks on every pull request | ⚪ Planned |
 
@@ -35,7 +35,7 @@ A hands-on lab about securing AWS infrastructure **as code**. I write deliberate
 
 - [x] Pinned toolchain and provider lock file
 - [x] Insecure S3 example, scanned with Checkov
-- [ ] Secure version of the S3 example, with a before/after comparison
+- [x] Hardened version of the S3 example, with a before/after comparison
 - [ ] Minimal CI pipeline: format, validate, TFLint, Checkov
 - [ ] S3, KMS and IAM modules with `terraform test`
 - [ ] IAM Security Auditor with unit tests
@@ -133,6 +133,29 @@ The priority column is my own assessment, not a Checkov severity.
 
 A scanner finding is a starting point, not a verdict. S3 already encrypts new objects by default, so `CKV_AWS_145` is about **control over the key**, not about missing encryption. Cross-region replication depends on recovery needs and can even conflict with data residency rules.
 
+## Before and after
+
+[`examples/secure`](terraform/examples/secure/main.tf) is the hardened version of the same bucket.
+
+| | Insecure | Hardened |
+|---|:-:|:-:|
+| Passed checks | 5 | **13** |
+| Failed checks | 11 | **2** |
+| Documented exceptions | 0 | **2** |
+
+**Fixed:** all four public access settings, versioning, explicit encryption at rest (SSE-S3), expiry of old object versions after 30 days, and cleanup of unfinished uploads after 7 days.
+
+**Not fixed, and why:**
+
+| Check | Decision | Reason |
+|---|---|---|
+| `CKV_AWS_145` KMS encryption | Open | Planned with the KMS module |
+| `CKV_AWS_18` Access logging | Open | Useful for investigations, but needs a separate log bucket |
+| `CKV_AWS_144` Cross-region replication | Accepted | No cross-region recovery requirement for a lab bucket |
+| `CKV2_AWS_62` Event notifications | Accepted | No workload consumes these events |
+
+Accepted findings are suppressed in the code with a written reason. Open findings keep failing on purpose, so they stay visible.
+
 ## What the results prove
 
 | Method | Shows | Does not show |
@@ -160,8 +183,8 @@ This lab supports my preparation for two exams. Only topics already covered are 
 |---|---|---|
 | Provider and version constraints, lock file | 2a | – |
 | `init`, `validate`, `plan`, `fmt` | 3b, 3c, 3d, 3g | – |
-| Resource references and implicit dependencies | 4b, 4f | – |
-| S3 public access controls | 4a | Domain 5: Data Protection |
+| Resource references, implicit and explicit dependencies | 4b, 4f | – |
+| S3 public access, encryption, versioning and lifecycle | 4a | Domain 5: Data Protection |
 
 ## Repository structure
 
@@ -169,10 +192,12 @@ This lab supports my preparation for two exams. Only topics already covered are 
 .
 ├── .terraform-version              # Terraform version, read by tfenv
 ├── docs/assets/                    # README images
-└── terraform/examples/insecure/
-    ├── versions.tf                 # Terraform and provider constraints
-    ├── main.tf                     # Deliberately vulnerable S3 bucket
-    └── .terraform.lock.hcl         # Exact provider version and checksums
+└── terraform/examples/
+    ├── insecure/                   # Deliberately vulnerable S3 bucket
+    └── secure/                     # Hardened version of the same bucket
+        ├── versions.tf             # Terraform and provider constraints
+        ├── main.tf                 # Resources
+        └── .terraform.lock.hcl     # Exact provider version and checksums
 ```
 
 ## Author

@@ -11,6 +11,9 @@ provider "aws" {
 # Hardened version of examples/insecure (same bucket name pattern).
 # Free-tier only: no KMS key (billed monthly), no second bucket, no IAM role.
 resource "aws_s3_bucket" "secure" {
+  # checkov:skip=CKV_AWS_144:Lab bucket, no cross-region recovery requirement
+  # checkov:skip=CKV2_AWS_62:No workload consumes events from this bucket
+
   bucket = "karim-lab-secure-bucket"
 }
 
@@ -58,7 +61,6 @@ resource "aws_s3_bucket_lifecycle_configuration" "secure" {
       noncurrent_days = 30
     }
 
-    # Clean up multipart uploads that were started but never finished
     abort_incomplete_multipart_upload {
       days_after_initiation = 7
     }

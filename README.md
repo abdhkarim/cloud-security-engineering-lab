@@ -47,25 +47,33 @@ A hands-on lab about securing AWS infrastructure **as code**. I write deliberate
 
 ## Architecture
 
-Solid lines exist today. Dashed lines are planned.
+### How the lab works
 
-```mermaid
-flowchart LR
-    TF["Terraform code"] --> V["fmt + validate"]
-    V --> P["terraform plan<br/>fake credentials"]
-    TF --> C["Checkov<br/>static analysis"]
-    C --> R["Findings"]
-    R -->|fix| TF
+<p align="center">
+  <img src="docs/assets/workflow.svg" alt="Workflow: write Terraform, validate and plan it, scan it with Checkov, then fix or document each finding. GitHub Actions and the IAM auditor are planned." width="100%">
+</p>
 
-    TF -.-> L["TFLint +<br/>terraform test"]
-    TF -.->|IAM policies| A["IAM Security<br/>Auditor"]
-    A -.-> J["JSON + HTML<br/>reports"]
+1. **Write** Terraform code, vulnerable on purpose.
+2. **Validate and plan** it with fake credentials: nothing reaches AWS.
+3. **Scan** it with Checkov to find security problems.
+4. **Fix** each finding, or accept it with a written reason.
 
-    classDef done fill:#dff3e8,stroke:#2e7d32,color:#12351f
-    classDef next fill:#eef1f5,stroke:#7a8699,color:#2b3442,stroke-dasharray:5 4
-    class TF,V,P,C,R done
-    class L,A,J next
-```
+### Target design
+
+This is where the lab is heading. Only the data bucket is written today, and **nothing is deployed**.
+
+<p align="center">
+  <img src="docs/assets/target-architecture.svg" alt="Target AWS design: a workload in a private subnet reaches an encrypted S3 bucket through a VPC endpoint, using an IAM role. KMS controls the key. CloudTrail and S3 access logs go to a separate log bucket." width="100%">
+</p>
+
+| Service | Role in the design | Question it answers |
+|---|---|---|
+| **VPC and security group** | Keep the workload off the internet | Who can reach it? |
+| **S3 endpoint** | Reach S3 without crossing the internet | Which path does the data take? |
+| **IAM role** | Temporary credentials with minimal rights | What is it allowed to do? |
+| **S3 data bucket** | Store the data, never public | Where is the data? |
+| **KMS key** | Control and audit decryption | Who can read it? |
+| **CloudTrail and log bucket** | Keep evidence in a separate place | What happened? |
 
 ## Quick start
 
@@ -137,6 +145,10 @@ A scanner finding is a starting point, not a verdict. S3 already encrypts new ob
 
 [`examples/secure`](terraform/examples/secure/main.tf) is the hardened version of the same bucket.
 
+<p align="center">
+  <img src="docs/assets/s3-before-after.svg" alt="The same S3 bucket before and after hardening. Before: public access guardrails are off. After: public access is blocked, and encryption, versioning and lifecycle rules are set." width="100%">
+</p>
+
 | | Insecure | Hardened |
 |---|:-:|:-:|
 | Passed checks | 5 | **13** |
@@ -191,7 +203,7 @@ This lab supports my preparation for two exams. Only topics already covered are 
 ```text
 .
 ├── .terraform-version              # Terraform version, read by tfenv
-├── docs/assets/                    # README images
+├── docs/assets/                    # Diagrams and banner
 └── terraform/examples/
     ├── insecure/                   # Deliberately vulnerable S3 bucket
     └── secure/                     # Hardened version of the same bucket
@@ -205,3 +217,7 @@ This lab supports my preparation for two exams. Only topics already covered are 
 **Abdallah Karim** · AWS Certified Solutions Architect – Associate
 
 [GitHub](https://github.com/abdhkarim) · [LinkedIn](https://www.linkedin.com/in/karimabd)
+
+---
+
+<sub>AWS service icons come from the AWS Architecture Icons. Product names and logos belong to their respective owners. This project is not affiliated with or endorsed by them.</sub>

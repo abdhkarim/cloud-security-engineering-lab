@@ -1,0 +1,24 @@
+# macOS
+.DS_Store
+
+# Terraform state: can contain secrets in plain text
+*.tfstate
+*.tfstate.*
+
+# Variable values: may contain secrets
+*.tfvars
+*.tfvars.json
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Terraform: provider cache downloaded by `terraform init` (regenerable, large).
+# The lock file .terraform.lock.hcl is NOT ignored on purpose: commit it so
+# everyone uses the same provider versions.
+.terraform/
+
+# Terraform plan files: binary, may contain sensitive values
+*.tfplan
+tfplan

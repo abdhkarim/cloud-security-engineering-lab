@@ -1,291 +1,182 @@
-# Cloud Security Engineering Lab
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="Cloud Security Engineering Lab: write it insecure, detect it, fix it, prove it" width="100%">
+</p>
 
-Laboratoire personnel pour apprendre la **sécurité cloud par l'exemple** : on écrit une infrastructure volontairement mal configurée, on la **scanne** avec un outil de sécurité, puis on apprend à reconnaître et corriger chaque faille.
+<p align="center">
+  <img alt="Terraform 1.12" src="https://img.shields.io/badge/Terraform-1.12-7B42BC?logo=terraform&logoColor=white">
+  <img alt="AWS provider 6.x" src="https://img.shields.io/badge/AWS_provider-6.x-FF9900">
+  <img alt="Scanned with Checkov" src="https://img.shields.io/badge/scanned_with-Checkov-4051B5">
+  <img alt="Cloud cost: zero" src="https://img.shields.io/badge/cloud_cost-%E2%82%AC0-2E7D32">
+  <img alt="Status: in progress" src="https://img.shields.io/badge/status-in_progress-B26A00">
+</p>
 
-> **Avertissement** : ce dépôt contient du code **volontairement vulnérable**. Ne le déploie jamais dans un compte AWS de production, ni avec de vrais identifiants sans garde-fous. Voir la section [Sécurité et précautions](#sécurité-et-précautions).
+A hands-on lab about securing AWS infrastructure **as code**. I write deliberately vulnerable Terraform, detect the flaws with static analysis, then fix them and document why each control matters.
 
----
+> [!IMPORTANT]
+> **This code has never been deployed to a real AWS account.** It uses fake credentials and runs entirely on a laptop. Results come from static analysis and `terraform plan`, not from live infrastructure.
 
-## Sommaire
+> [!WARNING]
+> Everything in `terraform/examples/insecure/` is **vulnerable on purpose**. Do not reuse it.
 
-- [Objectifs](#objectifs)
-- [Structure du dépôt](#structure-du-dépôt)
-- [Architecture](#architecture)
-- [Prérequis](#prérequis)
-- [Démarrage rapide](#démarrage-rapide)
-- [Le lab `insecure`](#le-lab-insecure)
-- [Résultats du scan Checkov](#résultats-du-scan-checkov)
-- [Flux de travail](#flux-de-travail)
-- [Sécurité et précautions](#sécurité-et-précautions)
-- [Fichiers ignorés par git](#fichiers-ignorés-par-git)
-- [Nettoyage](#nettoyage)
+## Contents
 
----
+[Project status](#project-status) · [Architecture](#architecture) · [Quick start](#quick-start) · [Case study](#case-study-the-leaky-s3-bucket) · [What the results prove](#what-the-results-prove) · [Design decisions](#design-decisions) · [Certification mapping](#certification-mapping) · [Structure](#repository-structure)
 
-## Objectifs
+## Project status
 
-1. Comprendre comment une mauvaise configuration cloud apparaît dans le code Infrastructure as Code (IaC).
-2. Détecter automatiquement ces failles avec un scanner statique (**Checkov**).
-3. Corriger chaque faille et vérifier que le scan passe.
-4. Garder un historique propre et reproductible (lock file, versions épinglées, secrets exclus).
+| | Component | Goal | Status |
+|:-:|---|---|---|
+| **A** | **Secure Terraform infrastructure** | Reusable modules for S3, KMS, IAM, VPC and security groups | 🟡 First insecure example done |
+| **B** | **IAM Security Auditor** | Python tool that scores risky IAM policies and exports JSON and HTML reports | ⚪ Planned |
+| **C** | **DevSecOps pipeline** | GitHub Actions checks on every pull request | ⚪ Planned |
 
----
+<details>
+<summary><b>Detailed roadmap</b></summary>
 
-## Structure du dépôt
+- [x] Pinned toolchain and provider lock file
+- [x] Insecure S3 example, scanned with Checkov
+- [ ] Secure version of the S3 example, with a before/after comparison
+- [ ] Minimal CI pipeline: format, validate, TFLint, Checkov
+- [ ] S3, KMS and IAM modules with `terraform test`
+- [ ] IAM Security Auditor with unit tests
+- [ ] VPC, security groups, state and workspaces
+- [ ] Threat model and control mapping to PCI DSS and MAS TRM
+- [ ] Detection exercises on synthetic CloudTrail logs
 
-```text
-cloud-security-engineering-lab/
-├── .gitignore                 # Fichiers à exclure de git (état, secrets, caches)
-├── .terraform-version         # Version de Terraform épinglée (1.12.2)
-└── terraform/
-    └── examples/
-        └── insecure/          # Lab volontairement vulnérable
-            ├── versions.tf            # Version de Terraform et du provider AWS
-            ├── main.tf                # Ressources vulnérables
-            └── .terraform.lock.hcl    # Versions exactes des providers (à versionner)
-```
-
-| Fichier | Rôle | Versionné ? |
-|---|---|---|
-| `versions.tf` | Contraintes de version (Terraform `~> 1.12.0`, AWS `~> 6.0`) | Oui |
-| `main.tf` | Bucket S3 non sécurisé et configuration d'accès public | Oui |
-| `.terraform.lock.hcl` | Empreintes exactes du provider AWS (v6.75.0) | **Oui** |
-| `.terraform/` | Cache des providers téléchargés par `terraform init` | Non (ignoré) |
-| `*.tfstate`, `*.tfvars` | État et variables, pouvant contenir des secrets | Non (ignoré) |
-| `tfplan` | Plan binaire sauvegardé | Non (ignoré) |
-
----
+</details>
 
 ## Architecture
 
-Le lab ne déploie qu'une seule ressource AWS, mais la chaîne complète est la suivante.
+Solid lines exist today. Dashed lines are planned.
 
 ```mermaid
 flowchart LR
-    A["Développeur<br/>main.tf"] --> B["terraform init<br/>télécharge le provider AWS"]
-    B --> C["terraform plan<br/>calcule les changements"]
-    C --> D["Checkov<br/>scan statique du code"]
-    C -.->|"apply, optionnel<br/>compte de test uniquement"| E["AWS<br/>bucket S3"]
-    D --> F["Rapport<br/>réussites et échecs"]
-    F --> A
+    TF["Terraform code"] --> V["fmt + validate"]
+    V --> P["terraform plan<br/>fake credentials"]
+    TF --> C["Checkov<br/>static analysis"]
+    C --> R["Findings"]
+    R -->|fix| TF
 
-    classDef ok fill:#e6f4ea,stroke:#2e7d32,color:#1b5e20;
-    classDef risk fill:#fdecea,stroke:#c62828,color:#b71c1c;
-    class D,F ok;
-    class E risk;
+    TF -.-> L["TFLint +<br/>terraform test"]
+    TF -.->|IAM policies| A["IAM Security<br/>Auditor"]
+    A -.-> J["JSON + HTML<br/>reports"]
+
+    classDef done fill:#dff3e8,stroke:#2e7d32,color:#12351f
+    classDef next fill:#eef1f5,stroke:#7a8699,color:#2b3442,stroke-dasharray:5 4
+    class TF,V,P,C,R done
+    class L,A,J next
 ```
 
-Le scan (Checkov) ne touche pas à AWS : il lit seulement le code. Le déploiement est optionnel et se fait dans un compte de test.
+## Quick start
 
----
-
-## Prérequis
-
-| Outil | Version | Installation (macOS) |
-|---|---|---|
-| Terraform | 1.12.2 (épinglée dans `.terraform-version`) | `brew install tfenv` puis `tfenv install 1.12.2` |
-| Checkov | récente | `pip install checkov` ou `brew install checkov` |
-| AWS CLI | v2, pour le déploiement uniquement | `brew install awscli` |
-
-Pour vérifier :
+**Requirements:** macOS or Linux, [tfenv](https://github.com/tfutils/tfenv) and [uv](https://docs.astral.sh/uv/). No AWS account, no credit card.
 
 ```bash
-terraform version
-checkov --version
-```
+git clone https://github.com/abdhkarim/cloud-security-engineering-lab.git
+cd cloud-security-engineering-lab
 
----
+tfenv install                            # reads .terraform-version
+uv tool install --python 3.12 checkov    # isolated environment
 
-## Démarrage rapide
-
-Toutes les commandes se lancent depuis `terraform/examples/insecure/`.
-
-```bash
 cd terraform/examples/insecure
-
-# 1. Télécharger le provider AWS aux versions du lock file
 terraform init
-
-# 2. Vérifier le formatage et la syntaxe
-terraform fmt -check
 terraform validate
-
-# 3. Calculer le plan (ne crée rien)
 terraform plan
-
-# 4. Scanner le code avec Checkov
 checkov -d . --compact --quiet
 ```
 
-### Le plan attendu
-
-Le plan doit annoncer **2 ressources à créer**, sans rien modifier ni détruire :
+Expected output:
 
 ```text
 Plan: 2 to add, 0 to change, 0 to destroy.
-```
-
-### Sauvegarder le plan
-
-Un plan sauvegardé garantit que `apply` exécutera exactement ce qui a été relu :
-
-```bash
-terraform plan -out=tfplan
-terraform show tfplan    # relire le plan sauvegardé
-```
-
----
-
-## Le lab `insecure`
-
-### Ressources créées
-
-```mermaid
-flowchart TB
-    subgraph provider["Provider AWS · région ap-southeast-1"]
-        B["aws_s3_bucket.leaky<br/>karim-lab-leaky-bucket"]
-        P["aws_s3_bucket_public_access_block.leaky"]
-        P -->|"bucket = id"| B
-    end
-
-    classDef bad fill:#fdecea,stroke:#c62828,color:#b71c1c;
-    class P bad;
-```
-
-| Ressource | Paramètre | Valeur | Effet |
-|---|---|---|---|
-| `aws_s3_bucket.leaky` | `bucket` | `karim-lab-leaky-bucket` | Bucket S3 dont le nom est global à AWS |
-| `aws_s3_bucket_public_access_block.leaky` | `block_public_acls` | `false` | Autorise les ACL publiques |
-| | `block_public_policy` | `false` | Autorise les politiques publiques |
-| | `ignore_public_acls` | `false` | Ne neutralise pas les ACL publiques |
-| | `restrict_public_buckets` | `false` | Ne restreint pas l'accès public |
-
-Les quatre protections de `public_access_block` sont désactivées. C'est la faille principale du lab : le bucket peut devenir public dès qu'une politique ou une ACL le permet.
-
-### Pourquoi les identifiants sont faux
-
-`main.tf` utilise `access_key = "fake"` et `skip_credentials_validation = true`. Le lab **ne se connecte jamais à AWS** :
-
-- `terraform plan` fonctionne, car il n'a pas besoin d'appels réels pour ces ressources ;
-- `terraform apply` **échoue** avec ces identifiants, car AWS les refuse. Rien n'est créé dans ton compte.
-
-Pour un vrai déploiement, voir [Déployer pour de vrai](#déployer-pour-de-vrai).
-
----
-
-## Résultats du scan Checkov
-
-Commande : `checkov -d . --compact --quiet`
-
-```text
 Passed checks: 5, Failed checks: 11, Skipped checks: 0
 ```
 
-Les 11 échecs sont **attendus** : ce sont les failles que le lab doit faire remonter.
+Checkov exits with an error code here. That is the point: the same behaviour will block a pull request in the pipeline. Counts may change slightly with newer Checkov releases (tested with 3.4.20).
 
-| Ressource | Check | Description |
-|---|---|---|
-| `public_access_block` | CKV_AWS_53 | Bloquer les ACL publiques |
-| `public_access_block` | CKV_AWS_54 | Bloquer les politiques publiques |
-| `public_access_block` | CKV_AWS_55 | Ignorer les ACL publiques |
-| `public_access_block` | CKV_AWS_56 | Restreindre les buckets publics |
-| `bucket` | CKV2_AWS_6 | Un public access block doit être attaché |
-| `bucket` | CKV2_AWS_62 | Notifications d'événements activées |
-| `bucket` | CKV_AWS_145 | Chiffrement KMS par défaut |
-| `bucket` | CKV_AWS_144 | Réplication inter-région |
-| `bucket` | CKV_AWS_21 | Versioning activé |
-| `bucket` | CKV_AWS_18 | Journalisation des accès activée |
-| `bucket` | CKV2_AWS_61 | Configuration de cycle de vie |
+## Case study: the leaky S3 bucket
 
-### Exercice : corriger les failles
-
-Pour obtenir un scan propre, il faut ajouter au minimum :
+[`main.tf`](terraform/examples/insecure/main.tf) defines an S3 bucket and turns off all four S3 Block Public Access settings:
 
 ```hcl
 resource "aws_s3_bucket_public_access_block" "leaky" {
   bucket = aws_s3_bucket.leaky.id
 
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
+  block_public_acls       = false
+  block_public_policy     = false
+  ignore_public_acls      = false
+  restrict_public_buckets = false
 }
 ```
 
-Puis relancer `checkov` pour vérifier que les quatre premiers échecs disparaissent. Les autres (chiffrement, versioning, logs) demandent des ressources supplémentaires, ce qui en fait un bon exercice progressif.
+`terraform validate` accepts this code, because it checks that the configuration is **well formed**, not that it is **safe**. Checkov compares it with security policies and reports 11 failures.
 
----
+**The risk.** These settings do not make the bucket public by themselves. They remove the safety net: one overly broad bucket policy is then enough to expose the data.
 
-## Flux de travail
+### Findings and triage
 
-```mermaid
-flowchart LR
-    A["Modifier le code"] --> B["fmt + validate"]
-    B --> C["plan"]
-    C --> D["checkov"]
-    D -->|"échecs attendus<br/>ou à corriger"| A
-    D -->|"scan propre"| E["git commit"]
-    E --> F["Pull request<br/>vers main"]
-    F --> G["Fusion"]
-```
+The priority column is my own assessment, not a Checkov severity.
 
-Règles du dépôt :
+| Priority | Check | What is missing |
+|---|---|---|
+| 🔴 **High** | `CKV_AWS_53` | Block new public ACLs |
+| 🔴 **High** | `CKV_AWS_54` | Block public bucket policies |
+| 🔴 **High** | `CKV_AWS_55` | Ignore existing public ACLs |
+| 🔴 **High** | `CKV_AWS_56` | Restrict access to buckets with a public policy |
+| 🔴 **High** | `CKV2_AWS_6` | An effective public access block on the bucket |
+| 🟠 **Medium** | `CKV_AWS_18` | Access logging, needed to investigate an incident |
+| 🟠 **Medium** | `CKV_AWS_21` | Versioning, to recover from deletion or overwrite |
+| 🟠 **Medium** | `CKV_AWS_145` | Encryption with a KMS key |
+| 🔵 **Context** | `CKV_AWS_144` | Cross-region replication |
+| 🔵 **Context** | `CKV2_AWS_61` | Lifecycle configuration |
+| 🔵 **Context** | `CKV2_AWS_62` | Event notifications |
 
-- Ne jamais commiter `.terraform/`, `*.tfstate`, `*.tfvars` ou `tfplan`.
-- Toujours commiter `.terraform.lock.hcl` après un changement de provider.
-- Ouvrir une PR plutôt que de pousser directement sur `main`.
+A scanner finding is a starting point, not a verdict. S3 already encrypts new objects by default, so `CKV_AWS_145` is about **control over the key**, not about missing encryption. Cross-region replication depends on recovery needs and can even conflict with data residency rules.
 
----
+## What the results prove
 
-## Sécurité et précautions
+| Method | Shows | Does not show |
+|---|---|---|
+| Static analysis | Known misconfigurations in the code | Runtime behaviour |
+| `terraform plan` with fake credentials | What Terraform intends to create | That AWS would accept it |
+| `terraform test` with mocks *(planned)* | Module logic | Real API responses |
+| Local simulation with Moto *(planned)* | Resource lifecycle and state handling | Real IAM enforcement, encryption or networking |
 
-| Risque | Mesure |
+## Design decisions
+
+| Decision | Reason |
 |---|---|
-| Bucket public créé par erreur | Le provider utilise de faux identifiants : `apply` échoue sans vrais identifiants |
-| Fuite d'identifiants AWS | Aucun identifiant réel dans le code ; `*.tfvars` et `*.tfstate` sont ignorés |
-| Coûts ou données exposées | Déploiement uniquement dans un **compte de test** dédié |
-| Plan qui contient des valeurs sensibles | `tfplan` est ignoré par git |
-| Versions qui dérivent | Terraform et le provider sont épinglés (`.terraform-version`, lock file) |
+| **Fake AWS credentials** | The lab cannot create resources, generate costs or leak a real key |
+| **Terraform pinned to 1.12** | Reproducible runs, and the version covered by the Terraform Associate (004) exam |
+| **`.terraform.lock.hcl` committed** | Everyone gets the same provider, verified by checksum |
+| **State and plan files ignored** | Both can contain secrets in plain text |
+| **Insecure code kept in its own folder** | It can never be mistaken for a reusable module |
 
-### Déployer pour de vrai
+## Certification mapping
 
-Si tu veux réellement créer le bucket :
+This lab supports my preparation for two exams. Only topics already covered are listed.
 
-1. Utiliser un **compte AWS de test** dédié, jamais le compte principal.
-2. Configurer de vrais identifiants (`aws configure --profile lab`).
-3. Retirer les faux identifiants de `main.tf` et utiliser le profil.
-4. Vérifier que le nom `karim-lab-leaky-bucket` est libre : les noms S3 sont globaux.
-5. Lancer `terraform plan -out=tfplan`, relire, puis `terraform apply tfplan`.
+| Topic in this repository | Terraform Associate (004) | AWS Security – Specialty (SCS-C03) |
+|---|---|---|
+| Provider and version constraints, lock file | 2a | – |
+| `init`, `validate`, `plan`, `fmt` | 3b, 3c, 3d, 3g | – |
+| Resource references and implicit dependencies | 4b, 4f | – |
+| S3 public access controls | 4a | Domain 5: Data Protection |
 
----
+## Repository structure
 
-## Fichiers ignorés par git
-
-Le `.gitignore` exclut :
-
-- `.terraform/` : cache des providers, régénérable ;
-- `*.tfstate`, `*.tfstate.*` : état Terraform, peut contenir des secrets ;
-- `*.tfvars`, `*.tfvars.json` : variables, peuvent contenir des secrets ;
-- `*.tfplan`, `tfplan` : plans binaires ;
-- les fichiers système (`.DS_Store`) et Python (`.venv/`, `__pycache__/`).
-
-`.terraform.lock.hcl` **n'est pas** ignoré, et doit rester versionné.
-
----
-
-## Nettoyage
-
-Après un test de déploiement, détruire les ressources pour éviter tout coût :
-
-```bash
-cd terraform/examples/insecure
-terraform destroy
+```text
+.
+├── .terraform-version              # Terraform version, read by tfenv
+├── docs/assets/                    # README images
+└── terraform/examples/insecure/
+    ├── versions.tf                 # Terraform and provider constraints
+    ├── main.tf                     # Deliberately vulnerable S3 bucket
+    └── .terraform.lock.hcl         # Exact provider version and checksums
 ```
 
-Supprimer les fichiers locaux générés :
+## Author
 
-```bash
-rm -rf .terraform tfplan
-```
+**Abdallah Karim** · AWS Certified Solutions Architect – Associate
 
-> Le fichier `.terraform.lock.hcl` se supprime aussi si tu veux repartir de zéro, mais il doit alors être recréé par `terraform init` et recommité.
+[GitHub](https://github.com/abdhkarim) · [LinkedIn](https://www.linkedin.com/in/karimabd)
